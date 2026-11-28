@@ -1,0 +1,27 @@
+{
+  "name": "kirana-storefront-backend",
+  "version": "1.0.0",
+  "description": "Backend API for Kirana Storefront Builder",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon --watch server.js --watch routes --watch utils --watch middleware --ext js,json server.js",
+    "test": "node test.js",
+    "test:watch": "nodemon --watch test.js test.js"
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "axios": "^1.15.0",
+    "better-sqlite3": "^13.2.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "node-cron": "^3.0.2",
+    "uuid": "^11.1.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.10"
+  }
+}
