@@ -1,89 +1,69 @@
-import React, { createContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useCallback, useEffect, useMemo, useState } from 'react';
 import authService from '../services/authService.js';
 
-// ============================================================================
-// CREATE AUTH CONTEXT
-// ============================================================================
+export const AuthContext = createContext(null);
 
-export const AuthContext = createContext();
-
-// ============================================================================
-// AUTH PROVIDER COMPONENT
-// ============================================================================
-
-export const AuthProvider = ({ children }) => {
+export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [shopSlug, setShopSlug] = useState(null);
+  const [shopSlug, setShopSlug] = useState(() => localStorage.getItem('shopSlug'));
 
-  // Initialize auth state from localStorage
   useEffect(() => {
-    const storedUser = authService.getStoredUser();
-    const storedShopSlug = localStorage.getItem('shopSlug');
-
-    if (storedUser) {
-      setUser(storedUser);
-    }
-    if (storedShopSlug) {
-      setShopSlug(storedShopSlug);
-    }
-
-    setIsLoading(false);
+    let active = true;
+    authService.getCurrentUser()
+      .then((currentUser) => { if (active) setUser(currentUser); })
+      .catch((cause) => { if (active) setError(cause.message); })
+      .finally(() => { if (active) setIsLoading(false); });
+    return () => { active = false; };
   }, []);
 
-  // Register new user
-  const register = useCallback(
-    async (email, password, name, phone, slug) => {
-      setIsLoading(true);
-      setError(null);
+  const register = useCallback(async (email, password, name, phone) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      return await authService.register(email, password, name, phone);
+    } catch (cause) {
+      const message = cause.message || 'Registration failed';
+      setError(message);
+      return { success: false, error: message };
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-      try {
-        const result = await authService.register(
-          email,
-          password,
-          name,
-          phone,
-          slug
-        );
+  const confirmSignUp = useCallback(async (email, code) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      return await authService.confirmSignUp(email, code);
+    } catch (cause) {
+      const message = cause.message || 'Email verification failed';
+      setError(message);
+      return { success: false, error: message };
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-        if (result.success) {
-          setUser(result.customer);
-          setShopSlug(slug);
-          return { success: true };
-        } else {
-          setError(result.error);
-          return { success: false, error: result.error };
-        }
-      } catch (err) {
-        const message = err.message || 'Registration failed';
-        setError(message);
-        return { success: false, error: message };
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    []
-  );
+  const resendConfirmationCode = useCallback(async (email) => {
+    try {
+      return await authService.resendConfirmationCode(email);
+    } catch (cause) {
+      return { success: false, error: cause.message || 'Could not resend verification code' };
+    }
+  }, []);
 
-  // Login user
   const login = useCallback(async (email, password, slug) => {
     setIsLoading(true);
     setError(null);
-
     try {
       const result = await authService.login(email, password, slug);
-
-      if (result.success) {
-        setUser(result.customer);
-        setShopSlug(slug);
-        return { success: true };
-      } else {
-        setError(result.error);
-        return { success: false, error: result.error };
-      }
-    } catch (err) {
-      const message = err.message || 'Login failed';
+      setUser(result.customer);
+      if (slug) setShopSlug(slug);
+      return { success: true, customer: result.customer };
+    } catch (cause) {
+      const message = cause.message || 'Login failed';
       setError(message);
       return { success: false, error: message };
     } finally {
@@ -91,75 +71,41 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  // Logout user
   const logout = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      await authService.logout();
-      setUser(null);
-      setShopSlug(null);
-      return { success: true };
-    } catch (err) {
-      const message = err.message || 'Logout failed';
-      setError(message);
-      return { success: false, error: message };
-    } finally {
-      setIsLoading(false);
-    }
+    await authService.logout();
+    setUser(null);
+    setShopSlug(null);
+    return { success: true };
   }, []);
 
-  // Update profile
   const updateProfile = useCallback(async (name, phone) => {
-    setError(null);
-
-    try {
-      const result = await authService.updateProfile(name, phone);
-
-      if (result.success) {
-        setUser(result.customer);
-        return { success: true };
-      } else {
-        setError(result.error);
-        return { success: false, error: result.error };
-      }
-    } catch (err) {
-      const message = err.message || 'Update failed';
-      setError(message);
-      return { success: false, error: message };
-    }
+    const result = await authService.updateProfile(name, phone);
+    if (result.success) setUser(result.customer);
+    else setError(result.error);
+    return result;
   }, []);
 
-  const value = {
+  const value = useMemo(() => ({
     user,
     isLoading,
     error,
     shopSlug,
-    isAuthenticated: !!user,
+    isAuthenticated: Boolean(user),
     register,
+    confirmSignUp,
+    resendConfirmationCode,
     login,
     logout,
     updateProfile
-  };
+  }), [user, isLoading, error, shopSlug, register, confirmSignUp, resendConfirmationCode, login, logout, updateProfile]);
 
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  );
-};
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
 
-// ============================================================================
-// CUSTOM HOOK TO USE AUTH
-// ============================================================================
-
-export const useAuth = () => {
+export function useAuth() {
   const context = React.useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (!context) throw new Error('useAuth must be used within an AuthProvider');
   return context;
-};
+}
 
 export default AuthProvider;

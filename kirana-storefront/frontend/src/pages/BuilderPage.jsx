@@ -7,6 +7,7 @@ import CompletenessScore from '../components/CompletenessScore';
 import ReVamPpLayout from '../components/ReVamPpLayout';
 import { extractAndSaveShop, updateShop } from '../services/extractShopData';
 import { BUILDER_THEME_PRESETS } from '../constants/themes';
+import { apiClient } from '../services/apiClient.js';
 
 export default function BuilderPage() {
   const [step, setStep] = useState('input');
@@ -122,30 +123,38 @@ export default function BuilderPage() {
       return;
     }
 
-    const accepted = files.slice(0, 6).filter((file) => file.type.startsWith('image/') && file.size <= 2 * 1024 * 1024);
+    const accepted = files.slice(0, 6).filter((file) => ['image/png', 'image/jpeg', 'image/webp'].includes(file.type) && file.size <= 5 * 1024 * 1024);
     if (accepted.length === 0) {
-      setOwnerControlNote('Please upload image files under 2MB each.');
+      setOwnerControlNote('Upload PNG, JPG, or WebP images up to 5MB each.');
       return;
     }
 
-    const dataUrls = await Promise.all(
-      accepted.map((file) => new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
-        reader.readAsDataURL(file);
-      }))
-    );
+    const uploads = [];
+    try {
+      for (const file of accepted) {
+        const signed = await apiClient.post(`/api/shops/${encodeURIComponent(slug)}/images/upload-url`, { contentType: file.type, fileName: file.name });
+        const form = new FormData();
+        Object.entries(signed.fields).forEach(([key, value]) => form.append(key, value));
+        form.append('file', file);
+        const uploadResponse = await fetch(signed.uploadUrl, { method: 'POST', body: form });
+        if (!uploadResponse.ok) throw new Error(`Could not upload ${file.name}.`);
+        uploads.push(signed);
+      }
+    } catch (error) {
+      setOwnerControlNote(error.message || 'Could not upload those images.');
+      return;
+    }
+    const imageUrls = uploads.map((upload) => upload.cloudfrontUrl);
 
     const pages = Array.isArray(shop.site_pages) ? [...shop.site_pages] : [];
     const homeIndex = pages.findIndex((page) => page.slug === 'home');
     if (homeIndex >= 0) {
       const home = { ...pages[homeIndex], sections: Array.isArray(pages[homeIndex].sections) ? [...pages[homeIndex].sections] : [] };
       const heroIndex = home.sections.findIndex((section) => section.type === 'hero');
-      if (heroIndex >= 0 && dataUrls[0]) {
+      if (heroIndex >= 0 && imageUrls[0]) {
         home.sections[heroIndex] = {
           ...home.sections[heroIndex],
-          image_url: dataUrls[0]
+          image_url: imageUrls[0]
         };
       }
       pages[homeIndex] = home;
@@ -161,7 +170,7 @@ export default function BuilderPage() {
       type: 'upload-gallery',
       title: 'Owner Photo Gallery',
       content: 'Real photos uploaded by the business owner.',
-      gallery_images: dataUrls
+      gallery_images: imageUrls
     };
 
     if (uploadSectionIndex >= 0) {
@@ -181,11 +190,12 @@ export default function BuilderPage() {
 
     setShop({
       ...shop,
-      hero_image_url: dataUrls[0] || shop.hero_image_url,
+      hero_image_url: imageUrls[0] || shop.hero_image_url,
+      image_keys: [...(Array.isArray(shop.image_keys) ? shop.image_keys : []), ...uploads.map((upload) => upload.key)],
       site_pages: pages
     });
 
-    setOwnerControlNote(`Added ${dataUrls.length} owner image${dataUrls.length > 1 ? 's' : ''} to your website.`);
+    setOwnerControlNote(`Added ${imageUrls.length} owner image${imageUrls.length > 1 ? 's' : ''} to your website.`);
   }
 
   function handleUseLiveLocation() {

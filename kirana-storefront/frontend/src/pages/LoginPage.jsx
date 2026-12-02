@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 
 // ============================================================================
@@ -12,6 +12,7 @@ export const LoginPage = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, shopSlug } = useAuth();
 
   const handleSubmit = async (e) => {
@@ -29,7 +30,8 @@ export const LoginPage = () => {
       const result = await login(email, password, shopSlug);
 
       if (result.success) {
-        navigate('/dashboard');
+        const destination = location.state?.from;
+        navigate(destination ? `${destination.pathname}${destination.search || ''}${destination.hash || ''}` : '/builder', { replace: true });
       } else {
         setError(result.error || 'Login failed');
       }

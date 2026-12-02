@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import EditableField from './EditableField';
 import { getThemeById } from '../constants/themes';
+import { apiClient } from '../services/apiClient.js';
 
 function inferBusinessType(shop) {
   const explicitType = String(shop?.business_type || '').toLowerCase().trim();
-  if (['clinic', 'pharmacy', 'grocery', 'boutique', 'beauty', 'restaurant', 'cloud-kitchen'].includes(explicitType)) {
+  if (['clinic', 'pharmacy', 'grocery', 'boutique', 'beauty', 'restaurant', 'cloud-kitchen', 'education'].includes(explicitType)) {
     return explicitType;
   }
 
@@ -27,6 +28,9 @@ function inferBusinessType(shop) {
   if (/(grocery|ration|provision|supermarket|convenience store|किराना|राशन)/i.test(text)) {
     return 'grocery';
   }
+  if (/(tuition|school|class|coaching|student|education|maths|mathematics)/i.test(text)) {
+    return 'education';
+  }
 
   if (explicitType === 'general') {
     return 'general';
@@ -41,6 +45,14 @@ function getBusinessProfile(type) {
       label: 'Clinic',
       tag: 'health consultations and patient care',
       inventoryTitle: 'Clinical Services'
+    };
+  }
+
+  if (type === 'education') {
+    return {
+      label: 'Learning Centre',
+      tag: 'classes, tutoring, and student support',
+      inventoryTitle: 'Learning Programs'
     };
   }
 
@@ -97,6 +109,8 @@ function fallbackSitePages(shop) {
   const safeName = shop.shop_name || `My ${profile.label}`;
   const productLine = Array.isArray(shop.products) && shop.products.length
     ? shop.products.slice(0, 6)
+    : (businessType === 'education'
+      ? ['Mathematics', 'Small-group classes', 'Exam preparation', 'One-to-one tutoring', 'Student progress']
     : (businessType === 'clinic'
       ? ['General Consultation', 'Health Checkup', 'Follow-up Visit', 'Dental Care', 'Lab Guidance']
     : (businessType === 'pharmacy'
@@ -107,7 +121,7 @@ function fallbackSitePages(shop) {
         ? ['Starters', 'Main Course', 'Combos', 'Beverages', 'Desserts']
       : businessType === 'boutique'
         ? ['Sarees', 'Kurtis', 'Dresses', 'Blouses', 'Accessories']
-      : ['Rice', 'Dal', 'Oil', 'Snacks']));
+      : ['Rice', 'Dal', 'Oil', 'Snacks'])));
   const area = shop.location || 'your neighborhood';
   const call = shop.contact || 'our store number';
 
@@ -118,7 +132,9 @@ function fallbackSitePages(shop) {
       sections: [
         {
           type: 'hero',
-          badge: businessType === 'clinic'
+          badge: businessType === 'education'
+            ? 'Trusted Learning Centre'
+            : businessType === 'clinic'
             ? 'Trusted Clinic'
             : businessType === 'pharmacy'
               ? 'Trusted Pharmacy'
@@ -134,13 +150,7 @@ function fallbackSitePages(shop) {
           bullets: ['Fresh stock', 'Local delivery support', 'Friendly service'],
           cta_text: 'Call the Shop',
           cta_link: shop.contact ? `tel:${shop.contact}` : '',
-          image_url: businessType === 'pharmacy'
-            ? 'https://source.unsplash.com/1200x700/?pharmacy,storefront'
-            : businessType === 'beauty'
-              ? 'https://source.unsplash.com/1200x700/?beauty,salon,storefront'
-            : businessType === 'boutique'
-              ? 'https://source.unsplash.com/1200x700/?boutique,fashion,storefront'
-            : 'https://source.unsplash.com/1200x700/?grocery,storefront'
+          image_url: shop.hero_image_url || ''
         },
         {
           type: 'offer-strip',
@@ -148,13 +158,7 @@ function fallbackSitePages(shop) {
           offer_text: `Special rates on ${productLine.slice(0, 3).join(', ')}`,
           cta_text: 'Get Offer on WhatsApp',
           cta_link: shop.contact ? `https://wa.me/91${shop.contact}` : '',
-          image_url: businessType === 'pharmacy'
-            ? 'https://source.unsplash.com/1200x700/?pharmacy,discount'
-            : businessType === 'beauty'
-              ? 'https://source.unsplash.com/1200x700/?beauty,salon,offer'
-            : businessType === 'boutique'
-              ? 'https://source.unsplash.com/1200x700/?fashion,sale,store'
-            : 'https://source.unsplash.com/1200x700/?grocery,discount'
+          image_url: ''
         }
       ]
     },
@@ -191,13 +195,7 @@ function fallbackSitePages(shop) {
                 ? { title: 'Accessories', text: 'Style add-ons to complete your outfit' }
               : { title: 'Household Needs', text: 'Cleaning and utility products' }
           ],
-          image_url: businessType === 'pharmacy'
-            ? 'https://source.unsplash.com/1200x700/?pharmacy,products'
-            : businessType === 'beauty'
-              ? 'https://source.unsplash.com/1200x700/?beauty,salon,services'
-            : businessType === 'boutique'
-              ? 'https://source.unsplash.com/1200x700/?boutique,clothing,collection'
-            : 'https://source.unsplash.com/1200x700/?grocery,products'
+          image_url: ''
         }
       ]
     },
@@ -231,13 +229,7 @@ function fallbackSitePages(shop) {
                 ? { title: 'Custom Fit', text: 'Size and styling guidance before purchase' }
               : { title: 'Quick Refill', text: 'Fast restock essentials' }
           ],
-          image_url: businessType === 'pharmacy'
-            ? 'https://source.unsplash.com/1200x700/?pharmacy,offer'
-            : businessType === 'beauty'
-              ? 'https://source.unsplash.com/1200x700/?beauty,salon,discount'
-            : businessType === 'boutique'
-              ? 'https://source.unsplash.com/1200x700/?boutique,fashion,sale'
-            : 'https://source.unsplash.com/1200x700/?supermarket,offer'
+          image_url: ''
         },
         {
           type: 'cta',
@@ -263,13 +255,7 @@ function fallbackSitePages(shop) {
               ? 'Check Collection'
               : 'Send List',
           cta_link: shop.contact ? `https://wa.me/91${shop.contact}` : '',
-          image_url: businessType === 'pharmacy'
-            ? 'https://source.unsplash.com/1200x700/?pharmacy,customer'
-            : businessType === 'beauty'
-              ? 'https://source.unsplash.com/1200x700/?beauty,salon,customer'
-            : businessType === 'boutique'
-              ? 'https://source.unsplash.com/1200x700/?fashion,stylist,customer'
-            : 'https://source.unsplash.com/1200x700/?shopping,list'
+          image_url: ''
         }
       ]
     },
@@ -282,7 +268,7 @@ function fallbackSitePages(shop) {
           title: 'Who We Are',
           content: 'We are a local business focused on quality essentials and dependable service.',
           bullets: ['Community-first', 'Daily essentials', 'Quick response'],
-          image_url: 'https://source.unsplash.com/1200x700/?small,business,shop'
+          image_url: ''
         },
         {
           type: 'testimonials',
@@ -291,7 +277,7 @@ function fallbackSitePages(shop) {
             { quote: 'Very reliable and quick service every week.', name: 'Local Customer' },
             { quote: 'Good quality products and polite staff.', name: 'Nearby Resident' }
           ],
-          image_url: 'https://source.unsplash.com/1200x700/?happy,customer'
+          image_url: ''
         },
         {
           type: 'faq',
@@ -300,7 +286,7 @@ function fallbackSitePages(shop) {
             { question: 'Do you take phone orders?', answer: 'Yes, call us and we will confirm availability.' },
             { question: 'Do you offer local delivery?', answer: 'We support nearby delivery based on order size.' }
           ],
-          image_url: 'https://source.unsplash.com/1200x700/?store,help,desk'
+          image_url: ''
         }
       ]
     },
@@ -315,7 +301,7 @@ function fallbackSitePages(shop) {
           bullets: [shop.hours ? `Open: ${shop.hours}` : 'Open daily'],
           cta_text: 'Call Now',
           cta_link: shop.contact ? `tel:${shop.contact}` : '',
-          image_url: 'https://source.unsplash.com/1200x700/?city,street,market'
+          image_url: ''
         }
       ]
     },
@@ -442,10 +428,12 @@ export default function WebsitePreview({
       : 'flex flex-wrap items-center gap-2';
 
   const pages = useMemo(() => {
-    if (Array.isArray(shop.site_pages) && shop.site_pages.length > 0) {
-      return shop.site_pages;
-    }
-    return fallbackSitePages(shop);
+    const defaults = fallbackSitePages(shop);
+    if (!Array.isArray(shop.site_pages) || shop.site_pages.length === 0) return defaults;
+    const customPages = new Map(shop.site_pages.map((page) => [page.slug, page]));
+    const merged = defaults.map((page) => customPages.get(page.slug) || page);
+    const defaultSlugs = new Set(defaults.map((page) => page.slug));
+    return [...merged, ...shop.site_pages.filter((page) => !defaultSlugs.has(page.slug))];
   }, [shop]);
 
   const [activePageSlug, setActivePageSlug] = useState(initialPageSlug || pages[0]?.slug || 'home');
@@ -925,23 +913,31 @@ export default function WebsitePreview({
           {!editable ? (
             <form
               className="mt-3 grid gap-2"
-              onSubmit={(event) => {
+              onSubmit={async (event) => {
                 event.preventDefault();
                 if (!appointmentForm.name || !appointmentForm.phone || !appointmentForm.slot) {
                   setAppointmentAck('Please fill name, phone, and preferred slot.');
                   return;
                 }
-                setAppointments([
-                  {
+                if (!shop.slug) {
+                  setAppointmentAck('This storefront is not connected to registration yet.');
+                  return;
+                }
+                try {
+                  await apiClient.post(`/api/public/shops/${encodeURIComponent(shop.slug)}/register`, {
                     name: appointmentForm.name,
-                    phone: appointmentForm.phone,
-                    slot: appointmentForm.slot,
-                    created_at: new Date().toISOString()
-                  },
-                  ...appointments
-                ]);
-                setAppointmentAck('Appointment request submitted. We will contact you shortly.');
-                setAppointmentForm({ name: '', phone: '', slot: '' });
+                    info: `Phone: ${appointmentForm.phone}; Preferred time: ${appointmentForm.slot}`,
+                    website: ''
+                  });
+                  setAppointments([
+                    { name: appointmentForm.name, phone: appointmentForm.phone, slot: appointmentForm.slot, created_at: new Date().toISOString() },
+                    ...appointments
+                  ]);
+                  setAppointmentAck('Request submitted. The business owner has been notified.');
+                  setAppointmentForm({ name: '', phone: '', slot: '' });
+                } catch {
+                  setAppointmentAck('Could not submit your request. Please try again.');
+                }
               }}
             >
               <input
@@ -1288,7 +1284,9 @@ export default function WebsitePreview({
         className="relative min-h-[260px] border-b"
         style={{
           borderColor: theme.palette.border,
-          backgroundImage: `${theme.palette.heroOverlay}, url(${shop.hero_image_url || 'https://source.unsplash.com/1400x800/?local,business,storefront'})`,
+          backgroundImage: shop.hero_image_url
+            ? `${theme.palette.heroOverlay}, url(${shop.hero_image_url})`
+            : theme.palette.heroOverlay,
           backgroundSize: 'cover',
           backgroundPosition: 'center'
         }}

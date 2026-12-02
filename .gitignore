@@ -1,5 +1,8 @@
 node_modules/
 dist/
+**/cdk.out/
+**/cdk.out-*/
+**/cdk-synth-output/
 .npm-cache/
 *.sqlite
 *.sqlite-shm

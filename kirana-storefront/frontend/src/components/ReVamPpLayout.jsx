@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext.jsx';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Home' },
@@ -11,6 +12,7 @@ const NAV_ITEMS = [
 
 export default function ReVamPpLayout({ children, showDock = true }) {
   const location = useLocation();
+  const { user, logout } = useAuth();
 
   return (
     <div className="revamp-shell min-h-screen relative text-[#F5F5F5]">
@@ -46,12 +48,28 @@ export default function ReVamPpLayout({ children, showDock = true }) {
             })}
           </nav>
 
-          <Link
-            to="/builder"
-            className="motion-chip rounded-full border border-[#60A5FA] bg-gradient-to-r from-[#2979FF] to-[#3D5AFE] px-5 py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] text-white transition-all hover:translate-y-[-2px] hover:shadow-[0_10px_24px_rgba(41,121,255,0.35)] active:scale-95"
-          >
-            Build
-          </Link>
+          <div className="flex items-center gap-2">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="motion-chip rounded-full px-3 py-2 text-xs font-bold text-white hover:bg-white/15"
+              >
+                Sign out
+              </button>
+            ) : (
+              <>
+                <Link to="/login" className="motion-chip rounded-full px-3 py-2 text-xs font-bold text-white hover:bg-white/15">Sign in</Link>
+                <Link to="/signup" className="motion-chip rounded-full px-3 py-2 text-xs font-bold text-white hover:bg-white/15">Sign up</Link>
+              </>
+            )}
+            <Link
+              to="/builder"
+              className="motion-chip rounded-full border border-[#60A5FA] bg-gradient-to-r from-[#2979FF] to-[#3D5AFE] px-5 py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] text-white transition-all hover:translate-y-[-2px] hover:shadow-[0_10px_24px_rgba(41,121,255,0.35)] active:scale-95"
+            >
+              Build
+            </Link>
+          </div>
         </div>
       </header>
 

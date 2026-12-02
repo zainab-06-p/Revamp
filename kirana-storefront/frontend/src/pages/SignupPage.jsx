@@ -16,8 +16,10 @@ export const SignupPage = () => {
   });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [verificationCode, setVerificationCode] = useState('');
   const navigate = useNavigate();
-  const { register, shopSlug } = useAuth();
+  const { register, confirmSignUp, resendConfirmationCode } = useAuth();
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -29,39 +31,25 @@ export const SignupPage = () => {
     setError('');
     setIsLoading(true);
 
-    // Validation
-    if (!formData.name || !formData.email || !formData.phone || !formData.password) {
-      setError('Please fill in all fields');
-      setIsLoading(false);
-      return;
-    }
-
-    if (formData.password.length < 6) {
-      setError('Password must be at least 6 characters');
-      setIsLoading(false);
-      return;
-    }
-
-    if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match');
-      setIsLoading(false);
-      return;
-    }
-
     try {
-      const result = await register(
-        formData.email,
-        formData.password,
-        formData.name,
-        formData.phone,
-        shopSlug
-      );
-
-      if (result.success) {
-        navigate('/dashboard');
-      } else {
-        setError(result.error || 'Registration failed');
+      if (needsConfirmation) {
+        const result = await confirmSignUp(formData.email, verificationCode);
+        if (!result.success) throw new Error(result.error || 'Email verification failed');
+        navigate('/login', { state: { verified: true } });
+        return;
       }
+
+      if (!formData.name || !formData.email || !formData.password) {
+        throw new Error('Please fill in your name, email, and password.');
+      }
+      if (formData.password.length < 10 || !/[A-Z]/.test(formData.password) || !/[a-z]/.test(formData.password) || !/[0-9]/.test(formData.password)) {
+        throw new Error('Password must be at least 10 characters and include uppercase, lowercase, and a number.');
+      }
+      if (formData.password !== formData.confirmPassword) throw new Error('Passwords do not match');
+
+      const result = await register(formData.email, formData.password, formData.name, formData.phone);
+      if (!result.success) throw new Error(result.error || 'Registration failed');
+      setNeedsConfirmation(true);
     } catch (err) {
       setError(err.message || 'An error occurred');
     } finally {
@@ -170,13 +158,39 @@ export const SignupPage = () => {
             />
           </div>
 
+          {needsConfirmation && (
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-1">Email verification code</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={verificationCode}
+                onChange={(event) => setVerificationCode(event.target.value)}
+                className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none transition text-sm"
+                placeholder="Enter the code from your email"
+                required
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const result = await resendConfirmationCode(formData.email);
+                  if (!result.success) setError(result.error);
+                }}
+                className="mt-2 text-sm font-semibold text-blue-600 hover:underline"
+              >
+                Resend verification code
+              </button>
+            </div>
+          )}
+
           {/* Submit Button */}
           <button
             type="submit"
             disabled={isLoading}
             className="w-full bg-gradient-to-r from-blue-600 to-purple-600 text-white font-bold py-3 rounded-lg hover:shadow-lg transition disabled:opacity-50 mt-6"
           >
-            {isLoading ? '🔄 Creating account...' : '✨ Create Account'}
+            {isLoading ? '🔄 Please wait...' : needsConfirmation ? 'Verify Email' : '✨ Create Account'}
           </button>
         </form>
 
@@ -185,7 +199,8 @@ export const SignupPage = () => {
           <p className="text-gray-600">
             Already have an account?{' '}
             <button
-              onClick={() => navigate(-1)}
+              type="button"
+              onClick={() => navigate('/login')}
               className="text-blue-600 font-semibold hover:underline"
             >
               Sign in

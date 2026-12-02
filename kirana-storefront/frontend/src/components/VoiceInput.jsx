@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { startListening, stopListening } from '../services/speechService';
+import { apiClient } from '../services/apiClient.js';
 
 const LANGUAGES = [
   { code: 'hi-IN', shortCode: 'hi', label: 'हिंदी', nativeName: 'Hindi' },
@@ -8,7 +9,8 @@ const LANGUAGES = [
   { code: 'pt-BR', shortCode: 'pt', label: 'Português', nativeName: 'Portuguese' },
   { code: 'de-DE', shortCode: 'de', label: 'Deutsch', nativeName: 'German' },
   { code: 'ja-JP', shortCode: 'ja', label: '日本語', nativeName: 'Japanese' },
-  { code: 'en-US', shortCode: 'en', label: 'English', nativeName: 'English' }
+  { code: 'en-IN', shortCode: 'en', label: 'English (India)', nativeName: 'English' },
+  { code: 'en-US', shortCode: 'en', label: 'English (US)', nativeName: 'English' }
 ];
 
 const HELP_TEXT = {
@@ -18,6 +20,7 @@ const HELP_TEXT = {
   'pt-BR': 'Exemplo: Meu nome é Raj, gerencio uma farmácia em São Paulo, aberta de 9h às 22h diariamente.',
   'de-DE': 'Beispiel: Mein Name ist Raj, ich betreibe eine Apotheke in Berlin, täglich von 9 bis 22 Uhr geöffnet.',
   'ja-JP': '例：私の名前はRajです。東京で薬局を運営しており、毎日午前9時から午後10時まで営業しています。',
+  'en-IN': 'Example: I run a local shop in Mumbai, open from 9 AM to 10 PM daily.',
   'en-US': 'Example: My name is Raj, I run a pharmacy in London, open from 9 AM to 10 PM daily.'
 };
 
@@ -29,6 +32,8 @@ export default function VoiceInput({ onTranscriptReady }) {
   const [error, setError] = useState('');
   const [showTypingMode, setShowTypingMode] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isAwsRecording, setIsAwsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [selectedFeatures, setSelectedFeatures] = useState({
     customerAuth: true,
     appointments: true,
@@ -38,6 +43,9 @@ export default function VoiceInput({ onTranscriptReady }) {
   });
 
   const recognitionRef = useRef(null);
+  const recorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
   const recordingTimeRef = useRef(null);
 
   const ERROR_MESSAGES = {
@@ -83,8 +91,15 @@ export default function VoiceInput({ onTranscriptReady }) {
       'mic': 'マイクエラー：マイクアクセスを許可してください。',
       'empty': '何か言うか入力してください。'
     },
-    'en-US': {
+    'en-IN': {
       'no-speech': 'No sound detected. Please speak clearly.',
+      'network': 'Network error. Check your internet connection.',
+      'failed': 'Sorry, I did not understand. Please try again or type.',
+      'mic': 'Microphone error: allow microphone access.',
+      'empty': 'Please say or type something.'
+    },
+    'en-US': {
+      'no-speech': 'No sound detected. Please speak clearly',
       'network': 'Network error. Check your internet connection.',
       'failed': 'Sorry, I didn\'t understand. Please try again or type.',
       'mic': 'Microphone error: allow microphone access.',
@@ -166,6 +181,70 @@ export default function VoiceInput({ onTranscriptReady }) {
     setInterimText('');
   }
 
+  async function handleStartAwsTranscription() {
+    setError('');
+    if (!['en-IN', 'hi-IN'].includes(selectedLang)) {
+      setError('AWS Transcribe currently supports English (India) and Hindi (India) in this app.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!MediaRecorder.isTypeSupported('audio/webm')) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new Error('This browser cannot record WebM audio. Use the regular voice button or type instead.');
+      }
+      const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+      mediaStreamRef.current = stream;
+      recorderRef.current = recorder;
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) audioChunksRef.current.push(event.data); };
+      recorder.onstop = async () => {
+        setIsAwsRecording(false);
+        setIsListening(false);
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        setIsTranscribing(true);
+        try {
+          const audio = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+          if (!audio.size || audio.size > 5 * 1024 * 1024) throw new Error('Recording must be between 1 byte and 5MB. Please record a shorter clip.');
+          const upload = await apiClient.post('/api/voice/upload-url', {});
+          const form = new FormData();
+          Object.entries(upload.fields).forEach(([key, value]) => form.append(key, value));
+          form.append('file', audio, 'request.webm');
+          const uploaded = await fetch(upload.uploadUrl, { method: 'POST', body: form });
+          if (!uploaded.ok) throw new Error('Could not upload the audio recording.');
+          const started = await apiClient.post('/api/voice/start', { key: upload.key, languageCode: selectedLang });
+          const deadline = Date.now() + 90_000;
+          while (Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 2500));
+            const job = await apiClient.get(`/api/voice/${encodeURIComponent(started.jobName)}`);
+            if (job.status === 'COMPLETED') {
+              setTranscript(job.transcript || '');
+              setShowTypingMode(true);
+              if (!job.transcript) setError('No speech was detected. You can type your request instead.');
+              return;
+            }
+            if (job.status === 'FAILED') throw new Error(job.failureReason || 'Transcription failed. Please type your request instead.');
+          }
+          throw new Error('Transcription is taking longer than expected. Please try again or type your request.');
+        } catch (error) {
+          setError(error.message || 'Transcription failed. Please type your request instead.');
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+      recorder.start();
+      setIsAwsRecording(true);
+      setIsListening(true);
+    } catch (error) {
+      setError(error.message || 'Microphone access is unavailable. Please type your request instead.');
+    }
+  }
+
+  function handleStopAwsTranscription() {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  }
+
   function handleSubmit() {
     const clean = normalizeTranscriptForSubmit(transcript);
     if (!clean) {
@@ -215,7 +294,7 @@ export default function VoiceInput({ onTranscriptReady }) {
         <button
           type="button"
           onClick={isListening ? handleStop : handleStart}
-          disabled={isProcessing}
+          disabled={isProcessing || isAwsRecording || isTranscribing}
           className={`h-28 w-28 rounded-full text-4xl transition-all disabled:opacity-50 ${
             isListening
               ? 'mic-ring bg-[#FFFFFF]/80 text-[#333333] shadow-[0_10px_30px_rgba(59,130,246,0.3)]'
@@ -226,8 +305,17 @@ export default function VoiceInput({ onTranscriptReady }) {
         </button>
 
         <p className="mt-3 text-sm font-semibold text-[#333333]">
-          {isProcessing ? 'Creating your site... please wait' : isListening ? 'Listening... tap to stop' : 'Tap and describe your shop'}
+          {isProcessing ? 'Creating your site... please wait' : isTranscribing ? 'Transcribing your recording...' : isListening ? 'Listening... tap to stop' : 'Tap and describe your shop'}
         </p>
+        <div className="mt-3 flex flex-wrap justify-center gap-2">
+          {isAwsRecording ? (
+            <button type="button" onClick={handleStopAwsTranscription} className="rounded-full border border-red-300 px-4 py-2 text-sm font-bold text-red-700">Stop AWS transcription recording</button>
+          ) : (
+            <button type="button" onClick={handleStartAwsTranscription} disabled={isListening || isTranscribing || isProcessing} className="rounded-full border border-[#2563EB] px-4 py-2 text-sm font-bold text-[#2563EB] disabled:opacity-50">
+              {isTranscribing ? 'Transcribing with AWS…' : 'Record with AWS Transcribe (India languages)'}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Transcript Display */}

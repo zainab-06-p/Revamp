@@ -1,35 +1,36 @@
-// ============================================================================
-// API CLIENT - Central hub for all backend API requests
-// ============================================================================
+// API requests use the runtime API URL and Cognito ID token.
+import authService from './authService.js';
+
+let configPromise;
+async function getApiBaseUrl() {
+  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL.replace(/\/$/, '');
+  if (!configPromise) {
+    configPromise = fetch('/config.json', { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error('AWS runtime configuration is unavailable.');
+      const config = await response.json();
+      if (!config.apiUrl) throw new Error('AWS API URL is missing from runtime configuration.');
+      return config.apiUrl.replace(/\/$/, '');
+    });
+  }
+  return configPromise;
+}
 
 class APIClient {
-  constructor() {
-    this.baseURL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
-    this.token = localStorage.getItem('auth_token');
-  }
-
-  setToken(token) {
-    this.token = token;
-    if (token) {
-      localStorage.setItem('auth_token', token);
-    } else {
-      localStorage.removeItem('auth_token');
-    }
-  }
-
-  getToken() {
-    return this.token || localStorage.getItem('auth_token');
+  async getToken() {
+    return authService.getIdToken();
   }
 
   async request(endpoint, options = {}) {
-    const url = `${this.baseURL}${endpoint}`;
+    const baseURL = await getApiBaseUrl();
+    const url = `${baseURL}${endpoint}`;
+    const isPublicEndpoint = endpoint.startsWith('/api/public/');
     const headers = {
-      'Content-Type': 'application/json',
+      ...(options.method === 'GET' && isPublicEndpoint ? {} : { 'Content-Type': 'application/json' }),
       ...options.headers
     };
 
-    // Add auth token if available
-    const token = this.getToken();
+    // Public storefront routes intentionally never receive an owner credential.
+    const token = isPublicEndpoint ? null : await this.getToken();
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }

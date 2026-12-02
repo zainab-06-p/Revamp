@@ -1,57 +1,41 @@
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
+import { apiClient } from './apiClient.js';
 
-async function parseResponse(response, fallbackMessage) {
-  if (!response.ok) {
-    let message = fallbackMessage;
-    if (response.status === 503) {
-      message = 'AI service is busy right now. Please retry in a few seconds.';
-    }
-    try {
-      const errorData = await response.json();
-      message = errorData.error || message;
-    } catch (e) {
-      // no-op
-    }
-    throw new Error(message);
-  }
-  return response.json();
-}
-
-async function requestJson(path, options, fallbackMessage) {
-  let response;
-  try {
-    response = await fetch(`${BACKEND_URL}${path}`, options);
-  } catch (error) {
-    throw new Error('Could not connect to backend. Start backend server on port 4000 and try again.');
-  }
-
-  return parseResponse(response, fallbackMessage);
-}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function extractAndSaveShop(transcript, language, features) {
-  return requestJson('/api/shops', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ transcript, language, features })
-  }, 'Failed to extract shop data');
+  return apiClient.post('/api/shops', { transcript, language, features });
 }
 
 export async function updateShop(slug, shopData) {
-  return requestJson(`/api/shops/${slug}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(shopData)
-  }, 'Failed to update shop');
+  await apiClient.put(`/api/shops/${encodeURIComponent(slug)}`, shopData);
+  await apiClient.post(`/api/shops/${encodeURIComponent(slug)}/publish`, {});
+
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    await pause(2500);
+    const result = await apiClient.get(`/api/shops/${encodeURIComponent(slug)}/publish`);
+    if (result.status === 'SUCCEEDED') return { success: true, shop: { ...shopData, live_url: result.liveUrl }, liveUrl: result.liveUrl };
+    if (result.status === 'FAILED') throw new Error('Amplify could not publish your storefront. Please try again.');
+  }
+  throw new Error('Publishing is taking longer than expected. Check the Dashboard and retry shortly.');
 }
 
 export async function fetchShop(slug) {
-  return requestJson(`/api/shops/${slug}`, { method: 'GET' }, 'Shop not found');
+  return apiClient.get(`/api/public/shops/${encodeURIComponent(slug)}`);
 }
 
 export async function getCompletenessNudge(shop) {
-  return requestJson('/api/completeness', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ shop })
-  }, 'Failed to fetch completeness nudge');
+  const missing = [];
+  if (!String(shop?.location || '').trim()) missing.push('location');
+  if (!String(shop?.hours || '').trim()) missing.push('opening hours');
+  if (!Array.isArray(shop?.products) || shop.products.length === 0) missing.push('products list');
+  if (!String(shop?.contact || '').trim()) missing.push('phone number');
+  const score = Math.round(((4 - missing.length) / 4) * 100);
+  return {
+    score,
+    missing,
+    message: missing.length
+      ? `Add ${missing.join(', ')} so customers can quickly find and contact your business.`
+      : 'Your business listing is complete. Customers have everything they need.'
+  };
 }

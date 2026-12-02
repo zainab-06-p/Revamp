@@ -1,296 +1,110 @@
-# Kirana Storefront Builder
+# ReVamPp storefront — AWS integration
 
-Voice-first website generation for local business owners worldwide. Owners can speak in Hindi, Spanish, French, Portuguese, German, or Japanese and get a live shareable multi-page website URL with QR in their language.
+This repository keeps the original ReVamPp/Kirana Storefront React app, its existing routes, multi-page `site_pages` model, `WebsitePreview`, and themes. AWS integration is wired into those existing flows; there is no separate replacement builder UI. The CDK stack is in `infra/`, Lambda handlers are in `lambdas/`, and the Vite app is in `frontend/`.
 
-## Stack
+## Current integration
 
-- **Frontend:** React 18 + Vite + Tailwind CSS
-- **Backend:** Node.js + Express (ES Modules)
-- **Database:** Supabase PostgreSQL (9 tables with RLS)
-- **Authentication:** JWT tokens (30-day expiry)
-- **AI:** Google Gemini 2.5-flash (2000-token output)
-- **Language Support:** Hindi (hi), Spanish (es), French (fr), Portuguese (pt), German (de), Japanese (ja), English (en) + audio fallback
-- **QR:** qrcode package
+- **Cognito:** owner email/password signup, email verification, login, and protected builder flows. Runtime pool configuration is fetched from `/config.json`.
+- **API Gateway HTTP API + Lambda:** the original app's `/api/shops` contract is used for generation, owner edits, publishing, records, image URLs, and voice transcription. Owner endpoints require a Cognito JWT; public storefront reads and registration do not.
+- **Groq:** the shop-generation Lambda reads the SecureString `/sitebuilder/groq-api-key` from SSM; the key is not in source, CDK context, or Lambda environment values. It calls Groq Chat Completions with JSON mode and validates content with zod, retrying once and using safe text defaults if needed. Prompts are capped at 500 characters. Groq may have separate usage charges.
+- **Pexels:** the original AWS shop-generation Lambda optionally reads a SecureString named `/sitebuilder/pexels-api-key` and uses the Pexels API to select a business-relevant hero photo. Without that parameter or if Pexels is unavailable, the existing theme gradient is used; the key is never logged. Pexels may have separate terms and rate limits.
+- **DynamoDB:** the on-demand `SiteBuilder` table stores the full original `shop` data, slug lookups, and registration records. Existing owner templates and page structures are preserved.
+- **Amplify Hosting:** publish bundles the existing `frontend/dist` app (including its SPA routes) and deploys that bundle per shop. A shop's Amplify app/URL is reused for republishing.
+- **S3 + CloudFront:** private image and audio buckets; image objects are served through the assets CloudFront distribution. Builder image uploads use presigned POSTs, accept PNG/JPG/WebP up to 5 MB, and allow six per shop. Voice files expire after one day.
+- **Transcribe:** the existing voice input offers AWS batch transcription for `en-IN` and `hi-IN`; the browser speech input and typed input remain available alternatives.
+- **SNS:** public requests create fixed-field records in DynamoDB and publish notifications to the shop owner's topic. **The owner must confirm the SNS email subscription before notification email delivery begins.**
+- **CloudWatch / Budgets:** Lambda logs have seven-day retention; alarms, dashboard, ops SNS topic, and a $10/month budget are in the stack. Pass `alertEmail` as CDK context so ops and budget notifications are configured.
 
-## Project Structure
+The stack has no VPC, NAT, EC2, RDS, OpenSearch, or Bedrock. This is cost-conscious, not guaranteed free; the budget alerts do not cap usage and billing data may be delayed.
 
-```
-kirana-storefront/
-├── frontend/                    # React 18 + Vite
-│   ├── src/
-│   │   ├── services/           # API clients & service layer
-│   │   │   ├── apiClient.js
-│   │   │   ├── authService.js
-│   │   │   ├── orderService.js
-│   │   │   ├── appointmentService.js
-│   │   │   ├── reviewService.js
-│   │   │   └── speechService.js
-│   │   ├── contexts/           # Global state management
-│   │   │   └── AuthContext.jsx
-│   │   ├── components/         # Reusable components
-│   │   │   ├── ProtectedRoute.jsx
-│   │   │   └── [others]
-│   │   └── pages/             # Feature pages
-│   │       ├── LoginPage.jsx
-│   │       ├── SignupPage.jsx
-│   │       ├── OrderTrackingPage.jsx
-│   │       ├── AppointmentBookingPage.jsx
-│   │       ├── ReviewPage.jsx
-│   │       └── [others]
-│   ├── package.json
-│   └── vite.config.js
-│
-├── backend/                    # Express.js + Supabase
-│   ├── routes/
-│   │   ├── auth.js            # Authentication (register, login, profile)
-│   │   ├── orders.js          # Order management
-│   │   ├── appointments.js    # Appointment booking
-│   │   ├── reviews.js         # Review system
-│   │   ├── admin.js           # Admin dashboard
-│   │   ├── shops.js           # Shop creation (existing)
-│   │   └── completeness.js    # Site completeness scoring
-│   ├── middleware/
-│   │   ├── auth.js            # JWT verification, rate limiting
-│   │   └── errorHandler.js    # Global error handling
-│   ├── utils/
-│   │   ├── supabaseClient.js
-│   │   └── slugify.js
-│   ├── database-schema-complete.sql  # Full DB migrations
-│   ├── server.js              # Express app setup
-│   ├── package.json
-│   └── .env                   # Environment configuration
-│
-└── IMPLEMENTATION_GUIDE.md    # Complete setup walkthrough
+> **Deployment status:** the Amplify rewrite and Pexels changes in this update are local and have not been deployed. The AWS stack continues running the prior code until the reviewed change is deployed.
 
+## Prerequisites and configuration
 
-## What It Generates
+- Node.js 22+, npm, AWS CLI v2, CDK v2, and credentials authorized in `ap-south-1`.
+- CDK bootstrap for the account/region if it has not already been done.
+- The Groq key stored in Parameter Store as a SecureString named `/sitebuilder/groq-api-key` in `ap-south-1`. To enable Pexels-backed hero images, also store the Pexels API key as a SecureString named `/sitebuilder/pexels-api-key` in `ap-south-1`.
+- The notification email passed as `alertEmail` CDK context. In this workspace it is `zainabpirjade@gmail.com`.
 
-### Website Generation
-- AI extracts structured business data from voice transcript (multiple languages with audio fallback)
-- Service-aware requirement planning: Restaurant → Menu+Orders, Clinic → Appointments+Reviews, Beauty → Gallery+Bookings
-- Multi-page website blueprint (Home, Catalog, About, Contact + Custom Pages)
-- Themeable storefront (multiple color themes available)
-- Auto-filled section images and feature highlights
-- Public share URL + QR code for physical promotion
+Never read the SSM value into a terminal command, log, or committed file.
 
-### Backend Features (NEW!)
-- **Authentication:** JWT-based login/signup with 30-day token expiry
-- **Order Management:** Create, track, cancel orders with real-time status updates
-- **Appointment System:** Slot management, booking, cancellation with capacity tracking
-- **Review System:** 5-star ratings with moderation, helpful votes, statistics
-- **Admin Dashboard:** Tasks, metrics, customer management, order/appointment overview
-- **Security:** Rate limiting, XSS prevention, CORS, RLS database policies
+## Install and validate locally
 
-### Dynamic Modules
-```
-Section Types:
-- hero, highlights, gallery, info-cards
-- offer-strip, testimonials, faq, cta
-- contact-card, appointment-form, review-wall
-- auth-panel, admin-panel, menu-grid
-- order-tracker, map-embed, upload-gallery
+From `kirana-storefront/`:
+
+```sh
+npm install
+npm run typecheck
+npm test
+cd frontend
+npm ci
+npm run typecheck
+npm run build
+cd ../infra
+npm install
+npm run build
+npx cdk synth -c alertEmail=zainabpirjade@gmail.com
+npx cdk diff -c alertEmail=zainabpirjade@gmail.com
 ```
 
-Custom Page Templates (Generated on Request):
-- **Gallery** - Photo upload & display (beauty, boutique, clinics)
-- **Menu** - Grid of menu items (restaurants, cloud kitchens)
-- **Services** - Service info cards (clinics, beauty, pharmacies)
-- **Offers** - Promotions & discounts (all services)
-- **Team** - Staff profiles (all services)
-- **FAQ** - Frequently asked questions (all services)
-- **Testimonials** - Customer reviews wall (all services)
-- **Location** - Map embed + contact (all services)
+The stack's builder S3 deployment takes its files from `frontend/dist`, so rebuild the frontend after frontend changes and before synth/deploy. The frontend currently reports a Vite large-chunk advisory; the build still succeeds.
 
-## Features
+## Review and deploy
 
-### ✨ Voice-First Interface
-- Speech recognition in Hindi, Marathi, English
-- Audio fallback via Sarvam API when browser recognition fails
-- Natural language understanding for service detection
-- Custom feature request parsing
+Review the complete CDK diff. The integration update replaces the old `/sites/*` and `/public/sites/*` routes with the original app's `/api/shops/*` routes, adds Lambda functions/permissions, updates the builder UI objects, and changes the publish worker to package the existing frontend. It should not delete the DynamoDB table or Cognito pool. The existing legacy Lambda resources are intentionally retained but are no longer routed by the updated stack, avoiding their deletion as part of this migration.
 
-### 🔐 Full Authentication
-- User registration & login
-- JWT token management
-- Profile management
-- Admin role support
+Only after explicit approval:
 
-### 📦 Order Management
-- Create and track orders
-- Real-time status updates
-- Order history
-- Payment confirmation workflow
-
-### 📅 Appointment Booking
-- Calendar-based slot selection
-- Multiple service types
-- Capacity management
-- Cancellation support
-
-### ⭐ Review System
-- 5-star ratings
-- Review moderation
-- Helpful vote tracking
-- Rating statistics & distribution
-
-### 👨‍💼 Admin Dashboard
-- Orders overview
-- Appointment schedule
-- Pending reviews
-- Customer management
-- Task workflow system
-
-## API Endpoints
-
-### Authentication
-```
-POST   /api/auth/register       - Create account
-POST   /api/auth/login          - Sign in
-POST   /api/auth/logout         - Sign out
-GET    /api/auth/profile        - Get user info
-PUT    /api/auth/profile        - Update profile
-POST   /api/auth/refresh-token  - Extend session
+```sh
+cd infra
+npx cdk deploy -c alertEmail=zainabpirjade@gmail.com
 ```
 
-### Orders
-```
-POST   /api/orders/create                - Create order
-GET    /api/orders                       - List orders
-GET    /api/orders/:orderId              - Get details
-POST   /api/orders/:orderId/cancel       - Cancel order
-POST   /api/orders/:orderId/payment-complete - Mark paid
-PUT    /api/orders/:orderId/status       - Update status (admin)
-```
+Record the stack outputs `BuilderUrl`, `ApiUrl`, `UserPoolId`, `ClientId`, `Region`, and `AssetsUrl`. CloudFront distributions may take several minutes to finish deploying.
 
-### Appointments
-```
-GET    /api/appointments/available-slots - Get free slots
-POST   /api/appointments/book            - Book appointment
-GET    /api/appointments/my-appointments - List bookings
-GET    /api/appointments/:appointmentId  - Get details
-POST   /api/appointments/:appointmentId/cancel - Cancel
-POST   /api/appointments/slots/create    - Create slots (admin)
-```
+## Use the original app
 
-### Reviews
-```
-POST   /api/reviews/create              - Submit review
-GET    /api/reviews/shop/:shopSlug      - Get public reviews
-GET    /api/reviews/my-reviews          - Get my reviews
-POST   /api/reviews/:reviewId/helpful   - Mark helpful
-PUT    /api/reviews/:reviewId/approve   - Approve (admin)
-PUT    /api/reviews/:reviewId/reject    - Reject (admin)
-```
+1. Open `BuilderUrl`, sign up with email and password, and enter the Cognito verification code.
+2. Open the existing builder and describe the business by typing or speaking. The AWS Transcribe button supports English (India) and Hindi (India); the existing browser voice input and typing remain usable.
+3. Edit the original preview, choose an existing theme, and optionally upload up to six PNG/JPG/WebP photos (5 MB maximum each).
+4. Publish. The UI polls the authenticated publish-status endpoint; success returns an Amplify storefront link, QR code, and sharing actions. After deploying the Amplify rewrite fix, republish existing sites once so their assets and `/config.json` are refreshed. For an existing site without a hero image, open it in the builder and save its edits once after the Pexels parameter is configured, then publish again; the AWS edit handler will fill a missing hero image.
+5. Check the owner inbox for an SNS subscription confirmation email and confirm it. Registration notification emails will not arrive until this is confirmed.
+6. Visit the live link and submit the existing appointment/request form. It is saved as a registration record and the owner receives SNS email after confirmation. The signed-in owner can review, add, update status, or delete records from the existing success/results page.
 
-### Admin
-```
-GET    /api/admin/dashboard             - Get metrics
-GET    /api/admin/tasks                 - Get tasks
-PUT    /api/admin/tasks/:taskId/complete - Mark complete
-GET    /api/admin/orders                - Get recent orders
-GET    /api/admin/appointments          - Get upcoming
-GET    /api/admin/customers             - Get customer list
-PUT    /api/admin/customers/:customerId - Update customer
-```
+## API routes
 
-## Getting Started
+All `/api/shops/*` owner routes below require a Cognito JWT:
 
-### Prerequisites
-- Node.js 16+
-- npm or yarn
-- Supabase project
-- Google Gemini API key
-- Sarvam API key (optional, for non-English language audio)
+- `POST /api/shops` — generate a draft using `{ transcript, language, features }`.
+- `GET /api/shops`, `GET /api/shops/{slug}`, `PUT /api/shops/{slug}` — list/read/update owned shops.
+- `POST|GET /api/shops/{slug}/publish` — start and poll asynchronous Amplify publishing.
+- `POST /api/shops/{slug}/images/upload-url` — request a presigned image upload.
+- `GET|POST /api/shops/{slug}/records`, `PUT|DELETE /api/shops/{slug}/records/{recordId}` — owner record management.
+- `POST /api/voice/upload-url`, `POST /api/voice/start`, `GET /api/voice/{jobName}` — private audio upload and transcription polling.
 
-### Installation
+Public routes do not require a JWT:
 
-1. **Clone and Install**
-```bash
-cd backend && npm install
-cd ../frontend && npm install
+- `GET /api/public/shops/{slug}` — fetch a published storefront's original shop data.
+- `POST /api/public/shops/{slug}/register` — accepts `{ name, info, website }`; `website` is a honeypot and must be empty. API Gateway throttles this route.
+
+## End-to-end smoke test
+
+After deployment, `node scripts/aws-e2e-smoke.mjs` exercises the deployed stack from a Cognito JWT through generation, S3 image/audio uploads, Amplify publication, public registration, owner records, SNS publish, and Transcribe. It creates a unique smoke Cognito user, shop, Amplify app, SNS topic, image/audio objects, and registration records. **It does not clean them up**; review the test outputs and cost impact before running it. To resume a live smoke shop without publishing another Amplify deployment, pass its smoke email and slug followed by `--resume-live`.
+
+The test creates a random password in memory and never prints it. To take over a smoke identity later, use Cognito's password reset. The SNS confirmation email goes to the smoke email address; confirm it before expecting notification delivery.
+
+## Cleanup and cost control
+
+The Amplify cleanup script defaults to a dry run. `--apply` permanently deletes every Amplify app tagged `project=sitebuilder` and breaks those live links; do not use it without approval and a backup/review:
+
+```sh
+npm run cleanup:amplify
+npm run cleanup:amplify -- --apply
 ```
 
-2. **Setup Environment**
-Create `.env` files in both directories (see IMPLEMENTATION_GUIDE.md)
+Do not run `cdk destroy` or remove AWS resources without explicit approval. For a planned long pause, first review/backup registrations and estimate costs, then—with approval—run:
 
-3. **Database Migration**
-Run `backend/database-schema-complete.sql` in Supabase
-
-4. **Start Development**
-```bash
-# Terminal 1 - Backend
-cd backend && npm run dev
-
-# Terminal 2 - Frontend
-cd frontend && npm run dev
+```sh
+cd infra
+npx cdk destroy -c alertEmail=zainabpirjade@gmail.com
 ```
-
-5. **Access Application**
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:4000/api
-- Health check: http://localhost:4000/health
-
-### Documentation
-- **IMPLEMENTATION_GUIDE.md** - Complete setup walkthrough (9 phases)
-- **IMPLEMENTATION_COMPLETE.md** - What's been implemented
-- **kirana-storefront-builder-spec.md** - Original specification
-
-- `order-tracker`
-- `map-embed`
-- `upload-gallery`
-
-## 1) Database Setup
-
-Run [supabase-schema.sql](supabase-schema.sql) in your Supabase SQL editor.
-
-Important: if you created the table earlier, run the latest schema again so new columns
-(`theme`, `hero_image_url`, `site_features`, `site_pages`, `site_plan`) are added.
-
-## 2) Environment Setup
-
-Create:
-
-- [frontend/.env](frontend/.env) from [frontend/.env.example](frontend/.env.example)
-- [backend/.env](backend/.env) from [backend/.env.example](backend/.env.example)
-
-Required keys:
-
-- Supabase URL + anon key (frontend)
-- Supabase URL + service role key (backend)
-- Gemini API key (backend)
-- Groq API key (backend, optional fallback when Gemini is busy)
-- Pexels API key (backend, optional but recommended for better relevant images)
-
-## 3) Run Locally
-
-Terminal 1:
-
-- cd backend
-- npm install
-- npm run dev
-
-Terminal 2:
-
-- cd frontend
-- npm install
-- npm run dev
-
-Frontend: http://localhost:5173
-Backend: http://localhost:4000
-
-## API Endpoints
-
-- POST /api/shops
-- PUT /api/shops/:slug
-- GET /api/shops/:slug
-- POST /api/completeness
-- GET /health
-
-## Notes
-
-- Speech recognition uses the Web Speech API in supported browsers.
-- Marathi/Hindi quality can be improved using Sarvam key.
-- Gemini key remains on backend only.
-- If Gemini is temporarily busy, backend automatically uses a safe extraction fallback.
-- If `GROQ_API_KEY` is set, backend uses Groq as AI fallback before deterministic local fallback.
-- Website images use Pexels search when `PEXELS_API_KEY` is set; otherwise fallback images are used.
